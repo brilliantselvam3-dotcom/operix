@@ -1,0 +1,17 @@
+# Python / FastAPI
+backend/.venv/
+backend/__pycache__/
+backend/tests/__pycache__/
+backend/*.db
+backend/*.db-shm
+backend/*.db-wal
+.pytest_cache/
+
+# Node / Vite
+frontend/node_modules/
+frontend/dist/
+frontend/*.tsbuildinfo
+
+# OS / Editor
+.DS_Store
+*.log
