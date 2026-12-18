@@ -24,8 +24,11 @@ export async function apiRequest<T>(path: string, options: RequestInit = {}): Pr
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  // If already using a local standalone session token, stay on localBackend
-  if (token && token.startsWith('local-token-')) {
+  // On static deployments (e.g. *.vercel.app) without a configured API backend,
+  // use the standalone browser persistence engine directly.
+  const isLocalHost =
+    window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost';
+  if (!isLocalHost || (token && token.startsWith('local-token-'))) {
     return handleLocalApi<T>(path, options, token);
   }
 
