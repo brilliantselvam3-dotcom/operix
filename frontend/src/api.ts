@@ -1,3 +1,5 @@
+import { handleLocalApi } from './localBackend';
+
 const TOKEN_KEY = 'operix_auth_token';
 
 export function getStoredToken(): string | null {
@@ -22,33 +24,76 @@ export async function apiRequest<T>(path: string, options: RequestInit = {}): Pr
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  const response = await fetch(path, { ...options, headers });
-  if (!response.ok) {
-    let message = `Request failed (${response.status})`;
-    try {
-      const errData = await response.json();
-      if (typeof errData.detail === 'string') {
-        message = errData.detail;
-      } else if (Array.isArray(errData.detail) && errData.detail[0]?.msg) {
-        message = errData.detail[0].msg;
-      }
-    } catch {
-      // keep default message
-    }
-    throw new Error(message);
+  // If already using a local standalone session token, stay on localBackend
+  if (token && token.startsWith('local-token-')) {
+    return handleLocalApi<T>(path, options, token);
   }
-  return response.json() as Promise<T>;
+
+  try {
+    const response = await fetch(path, { ...options, headers });
+    if (response.status === 404 || response.status === 405 || response.status >= 502) {
+      return handleLocalApi<T>(path, options, token);
+    }
+    if (!response.ok) {
+      let message = `Request failed (${response.status})`;
+      try {
+        const errData = await response.json();
+        if (typeof errData.detail === 'string') {
+          message = errData.detail;
+        } else if (Array.isArray(errData.detail) && errData.detail[0]?.msg) {
+          message = errData.detail[0].msg;
+        }
+      } catch {
+        // Static 404/HTML error page from Vercel -> fallback to localBackend
+        return handleLocalApi<T>(path, options, token);
+      }
+      throw new Error(message);
+    }
+    return (await response.json()) as T;
+  } catch (err) {
+    if (err instanceof TypeError) {
+      return handleLocalApi<T>(path, options, token);
+    }
+    throw err;
+  }
 }
 
 export async function downloadCsvReport(reportType: string): Promise<void> {
   const token = getStoredToken();
-  const res = await fetch(`/api/reports/export/csv?report_type=${encodeURIComponent(reportType)}`, {
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-  });
-  if (!res.ok) {
-    throw new Error('Failed to export CSV report.');
+  let csvText = '';
+  try {
+    const res = await fetch(`/api/reports/export/csv?report_type=${encodeURIComponent(reportType)}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (res.ok) {
+      csvText = await res.text();
+    }
+  } catch {
+    // fallback below
   }
-  const blob = await res.blob();
+
+  if (!csvText) {
+    const data = await handleLocalApi<{ items: Array<Record<string, unknown>> }>(
+      reportType === 'customers'
+        ? '/api/crm/customers'
+        : reportType === 'orders'
+        ? '/api/supply-chain/orders'
+        : reportType === 'attendance'
+        ? '/api/employees'
+        : '/api/inventory/products',
+      {},
+      token
+    );
+    const rows = data.items || [];
+    if (rows.length > 0) {
+      const keys = Object.keys(rows[0]);
+      csvText = [keys.join(','), ...rows.map((r) => keys.map((k) => JSON.stringify(r[k] ?? '')).join(','))].join('\n');
+    } else {
+      csvText = 'No records\n';
+    }
+  }
+
+  const blob = new Blob([csvText], { type: 'text/csv' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
